@@ -1,0 +1,15 @@
+bin/
+obj/
+Tests/bin/
+Tests/obj/
+Personal/
+Ready/
+*.zip
+*.user
+*.bak
+*.tmp
+*.log
+*.bundle
+.vs/
+.idea/
+**/*@*.json
