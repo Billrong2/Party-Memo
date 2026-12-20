@@ -1,0 +1,17 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>1.0.0.0</Version>
+    <Authors>PartyMemo</Authors>
+    <Description>Local party join reminders and private notes.</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+    <RestoreIgnoreFailedSources>true</RestoreIgnoreFailedSources>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Core/*.cs;Plugin/*.cs" />
+    <Content Include="PartyMemo.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

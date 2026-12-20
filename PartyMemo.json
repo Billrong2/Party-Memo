@@ -1,0 +1,16 @@
+{
+  "Author": "PartyMemo",
+  "Name": "PartyMemo",
+  "InternalName": "PartyMemo",
+  "AssemblyVersion": "1.0.0.0",
+  "Description": "Private joining alerts, per-character notes, optional Lodestone links. Open /pmemo. Does not change the game blacklist or remove players.",
+  "ApplicableVersion": "any",
+  "Tags": ["party", "notes", "social"],
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": false,
+  "LoadPriority": 0,
+  "Punchline": "Local party reminders with private notes. Open /pmemo.",
+  "AcceptsFeedback": false
+}
