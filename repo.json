@@ -1,0 +1,28 @@
+[
+  {
+    "Author": "PartyMemo",
+    "Name": "PartyMemo",
+    "InternalName": "PartyMemo",
+    "AssemblyVersion": "1.0.1.0",
+    "RepoUrl": "https://github.com/Billrong2/Party-Memo",
+    "Changelog": "Install and update through the Dalamud plugin installer. Optional history imports now work from the persistent plugin configuration directory.",
+    "Description": "Private joining alerts, per-character notes, optional Lodestone links. Open /pmemo. Does not change the game blacklist or remove players.",
+    "ApplicableVersion": "any",
+    "Tags": [
+      "party",
+      "notes",
+      "social"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "Punchline": "Local party reminders with private notes. Open /pmemo.",
+    "AcceptsFeedback": false,
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/Billrong2/Party-Memo/main/dist/PartyMemo-1.0.1.0.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/Billrong2/Party-Memo/main/dist/PartyMemo-1.0.1.0.zip",
+    "DownloadCount": 0,
+    "LastUpdate": 1797767306
+  }
+]

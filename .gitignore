@@ -5,6 +5,7 @@ Tests/obj/
 Personal/
 Ready/
 *.zip
+!dist/PartyMemo-[0-9]*.zip
 *.user
 *.bak
 *.tmp

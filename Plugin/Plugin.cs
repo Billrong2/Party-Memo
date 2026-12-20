@@ -143,11 +143,13 @@ public sealed partial class Plugin : IDalamudPlugin
             Open();
             return;
         }
-        // A local, optional import pack stays outside the general release archive.
-        var path = Path.Combine(pi.AssemblyLocation.DirectoryName!, "Personal", me + ".json");
-        if (!File.Exists(path)) return;
+        // Keep optional imports across versioned installs. Support existing developer copies.
         try
         {
+            var path = Path.Combine(pi.GetPluginConfigDirectory(), "Personal", me + ".json");
+            if (!File.Exists(path))
+                path = Path.Combine(pi.AssemblyLocation.DirectoryName!, "Personal", me + ".json");
+            if (!File.Exists(path)) return;
             var history = JsonSerializer.Deserialize<Candidate[]>(File.ReadAllBytes(path)) ?? [];
             _ = new Book().Import(history);
             candidates = history;
