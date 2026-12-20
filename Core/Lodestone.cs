@@ -6,7 +6,9 @@ namespace PartyMemo;
 
 public sealed record PublicProfile(string Name, string World, string Id);
 
-/// <summary>On-demand reads of public character pages. No cookies, account login, or background sync.</summary>
+internal sealed class LodestoneBusyException(string message) : InvalidOperationException(message);
+
+/// <summary>Only public character pages, with a shared request budget for manual and party lookups.</summary>
 public sealed class Lodestone : IDisposable
 {
     private const string Root = "https://na.finalfantasyxiv.com/lodestone/character/";
@@ -29,11 +31,23 @@ public sealed class Lodestone : IDisposable
             Timeout = TimeSpan.FromSeconds(12),
             MaxResponseContentBufferSize = 2 * 1024 * 1024,
         };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PartyMemo/1.0");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PartyMemo/1.1");
         http.DefaultRequestHeaders.Accept.ParseAdd("text/html");
     }
 
     public void Dispose() => http.Dispose();
+
+    internal bool Ready
+    {
+        get { lock (throttle) return !busy && Environment.TickCount64 >= nextRequest; }
+    }
+
+    internal async Task<PublicProfile> ManualAsync(string name, string world, string? id, CancellationToken token)
+    {
+        while (!Ready) await Task.Delay(150, token).ConfigureAwait(false);
+        return await (id == null ? LookupAsync(name, world, token) : RefreshAsync(id, token))
+            .ConfigureAwait(false);
+    }
 
     private static Regex Pattern(string pattern) => new(pattern,
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant |
@@ -86,7 +100,7 @@ public sealed class Lodestone : IDisposable
         lock (throttle)
         {
             if (busy || Environment.TickCount64 < nextRequest)
-                throw new InvalidOperationException("查询进行中或间隔太短，请稍后再试。");
+                throw new LodestoneBusyException("查询进行中或间隔太短，请稍后再试。");
             busy = true;
             nextRequest = Environment.TickCount64 + 2000;
         }
@@ -96,14 +110,24 @@ public sealed class Lodestone : IDisposable
                 .ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                var delay = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
-                lock (throttle) nextRequest = Environment.TickCount64 + (long)Math.Clamp(delay.TotalMilliseconds, 2000, 3600000);
-                throw new InvalidOperationException("Lodestone 限制了查询频率，请稍后再试。");
+                var retry = response.Headers.RetryAfter;
+                var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1);
+                lock (throttle) nextRequest = Environment.TickCount64 + (long)Math.Max(2000, delay.TotalMilliseconds);
+                throw new LodestoneBusyException("Lodestone 限制了查询频率，请稍后再试。");
             }
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+                lock (throttle) nextRequest = Environment.TickCount64 + 60000;
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
                 throw new InvalidOperationException("角色不存在、未公开，或 Lodestone 拒绝访问。");
             if (!response.IsSuccessStatusCode)
+            {
+                if ((int)response.StatusCode >= 500)
+                {
+                    lock (throttle) nextRequest = Environment.TickCount64 + 15000;
+                    throw new LodestoneBusyException("Lodestone 暂时不可用，请稍后再试。");
+                }
                 throw new InvalidOperationException($"Lodestone 暂时无法查询（HTTP {(int)response.StatusCode}）。");
+            }
             return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

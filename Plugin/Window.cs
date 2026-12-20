@@ -10,6 +10,7 @@ public sealed partial class Plugin
 {
     private static readonly Vector4 Mint = new(0.45f, 0.88f, 0.78f, 1);
     private static readonly Vector4 Gold = new(1.0f, 0.76f, 0.40f, 1);
+    private static readonly Vector4 Warning = new(1.0f, 0.54f, 0.45f, 1);
     private static readonly Vector4 Muted = new(0.68f, 0.72f, 0.79f, 1);
     private static readonly Vector4 Accent = new(0.11f, 0.39f, 0.38f, 1);
     private static float S => ImGuiHelpers.GlobalScale;
@@ -45,7 +46,7 @@ public sealed partial class Plugin
             return;
         }
         ResetEditor();
-        page = 0;
+        page = page == 1 && members.Any(m => m.Key == member.Key) ? 1 : 0;
         if (!member.Valid) return;
         original = book.Find(member);
         name = original?.Person.Name ?? member.Name;
@@ -80,6 +81,11 @@ public sealed partial class Plugin
             if (ImGui.Checkbox("通知显示备注", ref preview)) Store(() => book with { ShowPreview = preview });
             ImGui.SameLine();
             if (ImGui.SmallButton("测试通知")) TestNotice();
+            var autoLookup = book.AutoLookup;
+            if (ImGui.Checkbox("入队查 Lodestone", ref autoLookup)) Store(() => book with { AutoLookup = autoLookup });
+            ImGui.SameLine();
+            ImGui.TextColored(Muted, !book.Enabled ? "入队提醒已关闭，自动查询暂停" :
+                book.AutoLookup ? "只向官网查询可见队友的姓名、母服和角色 ID" : "开启后可用官网 ID 核对改名和转服");
             ImGui.Spacing();
             if (Button($"名单  {book.Entries.Count}###list", page == 0)) page = 0;
             ImGui.SameLine();
@@ -131,7 +137,7 @@ public sealed partial class Plugin
             ImGui.InputTextWithHint("##filter", "搜索角色、母服、备注或 ID", ref search, 240);
             ImGui.TextColored(Muted, $"已启用 {book.Entries.Count(e => e.Enabled)} / {book.Entries.Count}");
         }
-        else ImGui.TextColored(Muted, "选择队友以查看或新建备注");
+        else ImGui.TextColored(Muted, book.Enabled && book.AutoLookup ? "Lodestone · 按入队顺序核对" : "选择队友以查看或新建备注");
         ImGui.Separator();
         var index = book.Entries.ToDictionary(e => e.Key);
         var people = page == 1 ? members.ToArray() : book.Entries.Where(Matches)
@@ -144,12 +150,64 @@ public sealed partial class Plugin
             ImGui.PushID(person.Key);
             if (ImGui.Selectable(person.Name, original?.Key == person.Key || (name == person.Name && world == person.World)))
                 ShowMember(person);
-            ImGui.TextColored(inParty && entry?.Enabled == true ? Gold : Muted,
-                "   " + person.World + (entry == null ? "  ·  未记录" : !entry.Enabled ? "  ·  已停用" : inParty ? "  ·  在队中" : "")
-                + (entry?.LodestoneId.Length > 0 ? "   /   ID" : ""));
+            if (page == 1 && joins.Get(person) is { } state)
+            {
+                var (color, label) = JoinBadge(state);
+                ImGui.TextColored(color, $"   {person.World}  ·  {label}");
+            }
+            else
+                ImGui.TextColored(inParty && entry?.Enabled == true ? Gold : Muted,
+                    "   " + person.World + (entry == null ? "  ·  未记录" : !entry.Enabled ? "  ·  已停用" : inParty ? "  ·  在队中" : "")
+                    + (entry?.LodestoneId.Length > 0 ? "   /   ID" : ""));
             ImGui.Separator();
             ImGui.PopID();
         }
+    }
+
+    private (Vector4, string) JoinBadge(JoinState state) => state.Status switch
+    {
+        JoinStatus.Queued => (Muted, "排队中"),
+        JoinStatus.Searching => (Muted, "查询中"),
+        JoinStatus.Confirming => (Gold, "复核主页"),
+        JoinStatus.Unavailable => (Gold, "未能核实"),
+        JoinStatus.Conflict => (Warning, "同名 ID 不同"),
+        _ when state.Profile != null && book.ById(state.Profile.Id) is { } linked
+            => linked.Enabled ? (Warning, "ID 命中") : (Gold, "命中 · 已停用"),
+        _ => (Mint, "ID 未命中"),
+    };
+
+    private void DrawJoinResult()
+    {
+        var person = new Member(name, world);
+        if (!person.Valid || !members.Any(m => m.Key == person.Key) || joins.Get(person) is not { } state) return;
+        var (color, label) = JoinBadge(state);
+        ImGui.TextColored(color, "入队核对  ·  " + label);
+        if (state.Profile is { } profile)
+        {
+            ImGui.SameLine();
+            ImGui.TextUnformatted("ID " + profile.Id);
+            if (book.ById(profile.Id) is { } linked && linked.Key != person.Key)
+            {
+                ImGui.TextColored(Gold, $"原记录  {linked.Person}");
+                ImGui.SameLine();
+                if (ImGui.SmallButton("查看原备注")) ShowMember(linked.Person);
+            }
+            else if (state.Status == JoinStatus.Conflict)
+                ImGui.TextWrapped("当前角色和同名记录的 ID 不一致，请勿直接套用旧备注。");
+            else if (id.Trim().Length == 0)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("填入查询到的 ID"))
+                {
+                    CancelLookup();
+                    id = profile.Id;
+                    dirty = true;
+                    deleting = false;
+                    status = "已填入官网 ID，点击保存后生效。";
+                }
+            }
+        }
+        else if (state.Message.Length > 0) ImGui.TextWrapped(state.Message);
     }
 
     private bool Matches(Entry e)
@@ -174,6 +232,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(-1);
         changed |= ImGui.InputTextWithHint("##id", "Lodestone ID 或官方角色主页链接（可选）", ref id, 2050);
         if (changed) { dirty = true; CancelLookup(); deleting = false; status = ""; }
+        DrawJoinResult();
         DrawLodestone();
         ImGui.Spacing();
         if (ImGui.Checkbox("此人入队时提醒", ref enabled)) dirty = true;
@@ -323,8 +382,7 @@ public sealed partial class Plugin
     {
         CancelLookup();
         cancel = new CancellationTokenSource();
-        lookup = byId ? lodestone.RefreshAsync(id, cancel.Token)
-                      : lodestone.LookupAsync(name, world, cancel.Token);
+        lookup = lodestone.ManualAsync(name, world, byId ? id : null, cancel.Token);
     }
 
     private void DrawLodestone()
@@ -382,6 +440,7 @@ public sealed partial class Plugin
             ImGui.SameLine(); if (ImGui.Button("忽略")) CancelLookup();
         }
         if (searchError.Length > 0) ImGui.TextWrapped(searchError);
-        else if (found == null) ImGui.TextColored(Muted, "只在点击时访问官网。入队按已保存的姓名和母服匹配。");
+        else if (found == null && (!book.AutoLookup || !book.Enabled))
+            ImGui.TextColored(Muted, "自动查询已关闭。手动查询仅访问官网。");
     }
 }

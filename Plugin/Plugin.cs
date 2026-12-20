@@ -28,6 +28,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly Dictionary<uint,string> worlds;
     private readonly PartyWatch watch = new();
     private readonly Lodestone lodestone = new();
+    private readonly JoinLookup joins;
     private readonly List<Member> members = [];
     private readonly List<IActiveNotification> active = [];
     private Member? owner;
@@ -52,6 +53,7 @@ public sealed partial class Plugin : IDalamudPlugin
         this.context = context;
         this.notifications = notifications;
         this.log = log;
+        joins = new JoinLookup((m, ct) => lodestone.LookupAsync(m.Name, m.World, ct), lodestone.RefreshAsync);
         worlds = data.GetExcelSheet<World>().Where(w => w.IsPublic)
             .ToDictionary(w => w.RowId, w => w.Name.ToString());
         if (!commands.AddHandler(Command, new CommandInfo(OnCommand)
@@ -103,6 +105,8 @@ public sealed partial class Plugin : IDalamudPlugin
             if (storage == null) return;
             if (!ReadParty(me)) return;
             foreach (var hit in watch.Scan(book, me, members, now)) Notice(hit, false);
+            var ready = lookup?.IsCompleted != false && lodestone.Ready;
+            foreach (var hit in joins.Scan(book, me, members, now, ready)) Notice(hit.Entry, false, hit);
         }
         catch (Exception ex)
         {
@@ -125,6 +129,7 @@ public sealed partial class Plugin : IDalamudPlugin
         storage = null;
         owner = who;
         watch.Reset();
+        joins.Reset();
         members.Clear();
         ResetEditor();
         search = failure = status = partyStatus = "";
@@ -223,21 +228,33 @@ public sealed partial class Plugin : IDalamudPlugin
     private void TestNotice() => Notice(new Entry(new("Sample Player", "Jenova"),
         "Example only. This does not save a record.", "", true, DateOnly.FromDateTime(DateTime.Today)), true);
 
-    private void Notice(Entry entry, bool test)
+    private void Notice(Entry entry, bool test, JoinAlert? identity = null)
     {
         string preview = "";
-        if (book.ShowPreview && !string.IsNullOrWhiteSpace(entry.Note))
+        if (book.ShowPreview && identity?.Conflict != true && !string.IsNullOrWhiteSpace(entry.Note))
         {
             var singleLine = string.Join(" ", entry.Note.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
             var chunks = new System.Globalization.StringInfo(singleLine);
             preview = "\n" + (chunks.LengthInTextElements <= 110 ? singleLine : chunks.SubstringByTextElements(0, 110) + "...");
         }
         var who = owner;
-        var label = test ? "PartyMemo / TEST" : "PartyMemo / Party match";
+        var label = test ? "PartyMemo / TEST" : identity switch
+        {
+            { Conflict: true } => "PartyMemo / Different ID",
+            { } => "PartyMemo / Lodestone ID match",
+            _ => "PartyMemo / Name match",
+        };
+        var member = identity?.Person ?? entry.Person;
+        var detail = identity switch
+        {
+            { Conflict: true } => $"{member}\nDifferent Lodestone ID. The saved name may have been reused.",
+            { } => $"{member}\nSaved as {entry.Person}",
+            _ => member.ToString(),
+        };
         var notification = notifications.AddNotification(new Notification {
             Type = NotificationType.Warning, Title = label,
-            Content = entry.Person + preview + "\nClick to open PartyMemo.",
-            MinimizedText = label + "  " + entry.Person, Minimized = false,
+            Content = detail + preview + "\nClick to open PartyMemo.",
+            MinimizedText = label + "  " + member, Minimized = false,
             InitialDuration = TimeSpan.FromSeconds(16), RespectUiHidden = true
         });
         notification.Click += _ =>
@@ -257,6 +274,7 @@ public sealed partial class Plugin : IDalamudPlugin
             var update = make();
             storage.Save(update);
             book = update;
+            if (!book.AutoLookup || !book.Enabled) joins.Reset();
             return true;
         }
         catch (Exception ex)
@@ -279,6 +297,7 @@ public sealed partial class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenMainUi -= Open;
         foreach (var n in active) n.DismissNow();
         CancelLookup();
+        joins.Dispose();
         lodestone.Dispose();
         chinese?.Dispose();
     }

@@ -59,6 +59,7 @@ public sealed record Book
 {
     public int Version { get; init; } = 1;
     public bool Enabled { get; init; } = true;
+    public bool AutoLookup { get; init; }
     public bool ShowPreview { get; init; }
     public List<Entry> Entries { get; init; } = [];
     public const int NoteBytes = 65535;

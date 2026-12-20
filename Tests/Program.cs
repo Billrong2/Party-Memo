@@ -14,6 +14,8 @@ void Reject(Action action, string label)
 }
 
 LodestoneChecks.Run();
+JoinChecks.Run();
+Console.WriteLine("PASS party join lookup, confirmation, cancellation and notification checks");
 Console.WriteLine("PASS Lodestone URL, HTML, uniqueness, cancellation and network handling tests");
 var day = new DateOnly(2026, 12, 20);
 var self = new Member("Local Player", "Jenova");
@@ -69,8 +71,8 @@ try
 {
     var store = new BookFile(path);
     Check(store.Read().Entries.Count==0,"new empty book");
-    store.Save(book);
-    Check(store.Read().Find(person)==a,"Unicode notes survive restart");
+    store.Save(book with { AutoLookup = true });
+    Check(store.Read().AutoLookup && store.Read().Find(person)==a,"join setting and Unicode notes survive restart");
     store.Save(revised);
     Check(new BookFile(path+".bak").Read().Find(person)==a,"backup");
     store.Save(book);
@@ -110,8 +112,19 @@ if(publicId != null)
 {
     using var api=new Lodestone();
     var sample=await api.RefreshAsync(publicId,default);
-    await Task.Delay(2200);
-    var check=await api.LookupAsync(sample.Name,sample.World,default);
-    Check(sample==check,"public round trip");
-    Console.WriteLine("PASS public example profile ID -> current name and world -> exact same ID");
+    var rosterMember = new Member(sample.Name, sample.World);
+    var past = new Entry(new("Previous Example", "Siren"), "test", sample.Id, true, day);
+    var liveBook = new Book { AutoLookup = true }.Edit(null, past);
+    using var joins = new JoinLookup((m, ct) => api.LookupAsync(m.Name, m.World, ct), api.RefreshAsync);
+    var warnings = new List<JoinAlert>();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    do
+    {
+        await Task.Delay(250, timeout.Token);
+        warnings.AddRange(joins.Scan(liveBook, self, [rosterMember], Environment.TickCount64, api.Ready));
+    } while (joins.Get(rosterMember)?.Status is JoinStatus.Queued or JoinStatus.Searching or JoinStatus.Confirming);
+    Check(joins.Get(rosterMember)?.Profile == sample, "public round trip");
+    Check(warnings.Single() == new JoinAlert(rosterMember, past, false), "public ID links previous record");
+    Check(!joins.Scan(liveBook, self, [rosterMember], Environment.TickCount64, api.Ready).Any(), "one alert");
+    Console.WriteLine("PASS public party lookup, second profile verification and single linked alert");
 }
